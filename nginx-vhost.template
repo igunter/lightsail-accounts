@@ -18,6 +18,11 @@ server {
     root %%WEBROOT%%;
     index index.php index.html;
 
+    # lightsail-accounts: www redirect (managed - do not remove)
+    if ($host ~* ^www\.(.+)$) {
+        return 301 $scheme://$1$request_uri;
+    }
+
     # lightsail-accounts: deactivate check (managed - do not remove)
     if (-f "%%HOME%%/.deactivated") {
         return 503;

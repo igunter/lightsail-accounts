@@ -32,6 +32,8 @@ After running the script, you will then be displayed with a menu of options.
 - Enable SSL
 - Add Domain
 - Remove Domain
+- Redirect www to non-www
+- Disable SSL
 
 ### List Accounts
 
@@ -107,6 +109,31 @@ This option runs `remove-domain.sh` to take a domain back off an account. Only d
 You'll be asked for the username, shown its current extra domains, and asked which one to remove. It rewrites `server_name` to drop that domain, reloads nginx, and - if `SSL="yes"` - reissues the certificate covering only the remaining domains. As with Add Domain, a failed certbot run rolls back the vhost change automatically.
 
 `remove-domain.sh` can also be run directly: `sudo bash remove-domain.sh`.
+
+### Redirect www to non-www
+
+This option runs `redirect-www.sh`, which makes every `www.` hostname 301-redirect to the same name without `www.` (e.g. `www.example.com` -> `example.com`, over HTTP and HTTPS). It adds one generic rule to each account's vhost, so there is nothing per-domain to configure:
+```
+if ($host ~* ^www\.(.+)$) { return 301 $scheme://$1$request_uri; }
+```
+New vhosts already include it (`nginx-vhost.template`); this option patches the older ones. It only inserts lines straight after each `server {` (certbot's SSL directives are never rewritten), backs up every file it changes, runs `nginx -t`, and rolls everything back if that fails. It's safe to run repeatedly - accounts that already have the rule are skipped.
+
+The redirect only helps for `www.` names that are actually reachable: each one must be listed in the vhost (Add Domain), have a DNS record pointing at this server, and be on the SSL certificate (Add Domain handles that). A `www.` name that isn't added to the account will never reach the redirect.
+
+`redirect-www.sh` can also be run directly: `sudo bash redirect-www.sh`.
+
+### Disable SSL
+
+This option runs `disable-ssl.sh`, the reverse of Enable SSL. `certbot --nginx` edits the vhost in place and has no way to undo that for nginx, so the script instead:
+- Asks for the username and then the username again to confirm.
+- Rebuilds the account's vhost from `nginx-vhost.template`, keeping its domains (primary first), webroot and php-fpm socket. This removes all of certbot's edits (`listen 443 ssl`, `ssl_certificate` lines, the HTTP->HTTPS redirect and the extra port-80 block).
+- Backs up the original as `/etc/nginx/conf.d/<username>.conf.bak-<timestamp>`, tests the config with `nginx -t`, reloads nginx, and restores the original if the test fails.
+- Deletes the Let's Encrypt certificate (`certbot delete`). This is needed, because certbot's renewal job would otherwise re-add the SSL directives to the vhost. Enabling SSL again later issues a new certificate.
+- Sets `SSL="no"` in `.account`.
+
+Anything added to the vhost by hand (extra `location` blocks, headers, ...) is **not** carried over - the backup file has it. Visitors using `https://` links get connection errors afterwards, and browsers that have seen HSTS for the site may refuse plain HTTP for a while. Only certificates under `/etc/letsencrypt/live` are handled; a vhost using another certificate is left untouched.
+
+`disable-ssl.sh` can also be run directly: `sudo bash disable-ssl.sh`.
 
 #### SSL certificate cleanup (`cleanup-certs.sh`)
 

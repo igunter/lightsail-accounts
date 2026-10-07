@@ -143,6 +143,30 @@ remove_domain() {
     bash "$remove_domain_script"
 }
 
+redirect_www() {
+    local redirect_www_script
+    redirect_www_script="$(dirname "$0")/redirect-www.sh"
+
+    if [ ! -f "$redirect_www_script" ]; then
+        echo "redirect-www.sh not found next to index.sh."
+        return
+    fi
+
+    bash "$redirect_www_script"
+}
+
+disable_ssl() {
+    local disable_ssl_script
+    disable_ssl_script="$(dirname "$0")/disable-ssl.sh"
+
+    if [ ! -f "$disable_ssl_script" ]; then
+        echo "disable-ssl.sh not found next to index.sh."
+        return
+    fi
+
+    bash "$disable_ssl_script"
+}
+
 require_root() {
     if [ "$(id -u)" -ne 0 ]; then
         echo "This script must be run as root (try: sudo bash index.sh)."
@@ -161,7 +185,9 @@ show_menu() {
     echo "6) Enable SSL"
     echo "7) Add Domain"
     echo "8) Remove Domain"
-    echo "9) Exit"
+    echo "9) Redirect www to non-www"
+    echo "10) Disable SSL"
+    echo "11) Exit"
     echo "==============================="
 }
 
@@ -170,7 +196,7 @@ main() {
 
     while true; do
         show_menu
-        read -rp "Select an option [1-9]: " choice
+        read -rp "Select an option [1-11]: " choice
         echo ""
 
         case "$choice" in
@@ -182,8 +208,10 @@ main() {
             6) enable_ssl ;;
             7) add_domain ;;
             8) remove_domain ;;
-            9) echo "Goodbye."; exit 0 ;;
-            *) echo "Invalid option, please select 1-9." ;;
+            9) redirect_www ;;
+            10) disable_ssl ;;
+            11) echo "Goodbye."; exit 0 ;;
+            *) echo "Invalid option, please select 1-11." ;;
         esac
     done
 }
