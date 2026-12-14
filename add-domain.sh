@@ -4,9 +4,9 @@
 #
 # The account's original DOMAIN (set at create time) stays the primary
 # hostname; extra domains are tracked space-separated in ALT_DOMAINS in
-# .account. This rewrites the account's nginx vhost server_name line to
-# include every domain, and - if the account has SSL - expands its
-# certificate to cover the new domain too.
+# .account. This adds the new domain to each server_name line in the account's
+# nginx vhost that lists the primary domain, and - if the account has SSL -
+# expands its certificate to cover the new domain too.
 #
 # Usage: sudo bash add-domain.sh
 # Can be run directly, or is invoked by index.sh's "Add Domain" option.
@@ -101,20 +101,35 @@ update_vhost_server_name() {
     VHOST_BACKUP="${vhost_path}.bak-$(date +%s)"
     cp "$vhost_path" "$VHOST_BACKUP"
 
-    local all_domains="${DOMAIN} ${ALT_DOMAINS} ${NEW_DOMAIN}"
-    all_domains="$(echo "$all_domains" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//')"
-
-    if ! sed -i -E "s/^[[:space:]]*server_name[[:space:]]+.*;/    server_name ${all_domains};/" "$vhost_path"; then
-        echo "Failed to update server_name in ${vhost_path}."
-        rm -f "$VHOST_BACKUP"
+    # Append the new domain only to server_name lines that already list the
+    # primary domain. Other blocks (e.g. a hand-added redirect) are left alone.
+    local tmp
+    tmp="$(mktemp)"
+    if ! awk -v primary="$DOMAIN" -v added="$NEW_DOMAIN" '
+        /^[[:space:]]*server_name[[:space:]]+[^;]*;/ {
+            semi = index($0, ";")
+            head = substr($0, 1, semi - 1)
+            n = split(head, names)
+            has_primary = 0
+            has_added = 0
+            for (i = 2; i <= n; i++) {
+                if (names[i] == primary) has_primary = 1
+                if (names[i] == added) has_added = 1
+            }
+            if (has_primary) {
+                found = 1
+                if (!has_added) $0 = head " " added substr($0, semi)
+            }
+        }
+        { print }
+        END { exit found ? 0 : 1 }
+    ' "$vhost_path" > "$tmp"; then
+        echo "No server_name line in ${vhost_path} lists ${DOMAIN} - nothing was changed. Add ${NEW_DOMAIN} manually."
+        rm -f "$tmp" "$VHOST_BACKUP"
         exit 1
     fi
-    if ! grep -qF "server_name ${all_domains};" "$vhost_path"; then
-        echo "Could not find a server_name line to update in ${vhost_path} - reverting. Add ${NEW_DOMAIN} manually."
-        cp "$VHOST_BACKUP" "$vhost_path"
-        rm -f "$VHOST_BACKUP"
-        exit 1
-    fi
+    cat "$tmp" > "$vhost_path"
+    rm -f "$tmp"
 }
 
 revert_vhost() {
@@ -135,6 +150,27 @@ reload_nginx() {
     fi
 }
 
+# Name of the certificate the vhost actually uses, which certbot may have
+# suffixed (e.g. example.com-0002) and so can differ from the primary domain.
+find_cert_name() {
+    local vhost_path="${NGINX_CONF_D}/${USERNAME}.conf" names
+    names="$(sed -nE 's#^[[:space:]]*ssl_certificate[[:space:]]+/etc/letsencrypt/live/([^/]+)/.*#\1#p' "$vhost_path" | sort -u)"
+    if [ -z "$names" ] || [[ "$names" == *$'\n'* ]]; then
+        echo "Expected ${vhost_path} to use exactly one Let's Encrypt certificate, found: ${names:-none}."
+        echo "Nothing was changed - update the domains and certificate manually."
+        exit 1
+    fi
+    CERT_NAME="$names"
+}
+
+# Every domain on any server_name line, so the certificate keeps covering names
+# that are in the vhost but not in .account (e.g. a hand-added redirect block).
+vhost_domains() {
+    sed -nE 's/^[[:space:]]*server_name[[:space:]]+([^;]+);.*/\1/p' "${NGINX_CONF_D}/${USERNAME}.conf" \
+        | tr -s '[:space:]' '\n' \
+        | grep -E "$DOMAIN_RE" | awk '!seen[$0]++'
+}
+
 expand_ssl_cert() {
     if [ "$SSL" != "yes" ]; then
         return
@@ -144,9 +180,9 @@ expand_ssl_cert() {
         return
     fi
 
-    local -a certbot_args=(--nginx --cert-name "$DOMAIN" --expand --non-interactive --agree-tos --redirect --no-eff-email --register-unsafely-without-email)
+    local -a certbot_args=(--nginx --cert-name "$CERT_NAME" --expand --non-interactive --agree-tos --redirect --no-eff-email --register-unsafely-without-email)
     local d
-    for d in $DOMAIN $ALT_DOMAINS $NEW_DOMAIN; do
+    for d in $(vhost_domains); do
         certbot_args+=(-d "$d")
     done
 
@@ -164,6 +200,9 @@ add_domain() {
     read_account_meta
     prompt_new_domain
 
+    if [ "$SSL" = "yes" ]; then
+        find_cert_name
+    fi
     update_vhost_server_name
     if ! reload_nginx; then
         revert_vhost
