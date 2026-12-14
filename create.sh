@@ -14,7 +14,10 @@ set -euo pipefail
 BASE_DIR="/var/www"
 ACCOUNT_META_FILE=".account"
 NGINX_CONF_D="/etc/nginx/conf.d"
-PHP_SOCK_GLOB="/run/php/php*-fpm.sock"
+# PHP version new vhosts are pointed at. Change it here (and in disable-ssl.sh)
+# when upgrading PHP.
+PHP_VERSION="8.3"
+PHP_SOCK="/run/php/php${PHP_VERSION}-fpm.sock"
 TEMPLATE_FILE="$(dirname "$0")/nginx-vhost.template"
 DEACTIVATED_ROOT="/var/www/_deactivated"
 DEACTIVATED_PAGE_TEMPLATE="$(dirname "$0")/deactivated-page.template"
@@ -135,17 +138,6 @@ ensure_deactivated_page() {
     chmod 644 "${DEACTIVATED_ROOT}/index.html"
 }
 
-detect_php_sock() {
-    local sock
-    for sock in $PHP_SOCK_GLOB; do
-        if [ -S "$sock" ]; then
-            echo "$sock"
-            return 0
-        fi
-    done
-    return 1
-}
-
 create_nginx_vhost() {
     local home="${BASE_DIR}/${USERNAME}"
     local webroot="${home}/public"
@@ -167,18 +159,17 @@ create_nginx_vhost() {
         return 1
     fi
 
-    local php_sock
-    if ! php_sock="$(detect_php_sock)"; then
-        echo "No php-fpm socket found matching ${PHP_SOCK_GLOB}. Skipping vhost setup - install/start php-fpm and create the vhost manually."
+    if [ ! -S "$PHP_SOCK" ]; then
+        echo "php-fpm socket ${PHP_SOCK} not found. Skipping vhost setup - install/start php${PHP_VERSION}-fpm and create the vhost manually."
         return 1
     fi
 
-    echo "Creating nginx vhost for ${DOMAIN} (php-fpm socket: ${php_sock})..."
+    echo "Creating nginx vhost for ${DOMAIN} (php-fpm socket: ${PHP_SOCK})..."
     local content
     content="$(cat "$TEMPLATE_FILE")"
     content="${content//%%DOMAIN%%/$DOMAIN}"
     content="${content//%%WEBROOT%%/$webroot}"
-    content="${content//%%PHP_SOCK%%/$php_sock}"
+    content="${content//%%PHP_SOCK%%/$PHP_SOCK}"
     content="${content//%%HOME%%/$home}"
     content="${content//%%DEACTIVATED_ROOT%%/$DEACTIVATED_ROOT}"
     printf '%s\n' "$content" > "$vhost_path"

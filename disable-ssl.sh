@@ -24,7 +24,9 @@ set -euo pipefail
 BASE_DIR="/var/www"
 ACCOUNT_META_FILE=".account"
 NGINX_CONF_D="/etc/nginx/conf.d"
-PHP_SOCK_GLOB="/run/php/php*-fpm.sock"
+# Used only if the existing vhost has no socket to keep. Keep in step with create.sh.
+PHP_VERSION="8.3"
+PHP_SOCK="/run/php/php${PHP_VERSION}-fpm.sock"
 TEMPLATE_FILE="$(dirname "$0")/nginx-vhost.template"
 DEACTIVATED_ROOT="/var/www/_deactivated"
 DOMAIN_RE='^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
@@ -101,17 +103,6 @@ read_primary_domain() {
     fi
 }
 
-detect_php_sock() {
-    local sock
-    for sock in $PHP_SOCK_GLOB; do
-        if [ -S "$sock" ]; then
-            echo "$sock"
-            return 0
-        fi
-    done
-    return 1
-}
-
 confirm_disable() {
     echo ""
     echo "About to turn SSL off for '${USERNAME}':"
@@ -139,9 +130,12 @@ rebuild_vhost() {
     webroot="$(grep -E '^[[:space:]]*root[[:space:]]' "$VHOST" | head -n1 | sed -E 's/^[[:space:]]*root[[:space:]]+([^;]+);.*/\1/')"
     webroot="${webroot:-${home}/public}"
     php_sock="$(grep -oE 'fastcgi_pass[[:space:]]+unix:[^;]+' "$VHOST" | head -n1 | sed -E 's/^fastcgi_pass[[:space:]]+unix://')"
-    if [ -z "$php_sock" ] && ! php_sock="$(detect_php_sock)"; then
-        echo "No php-fpm socket found in the vhost or matching ${PHP_SOCK_GLOB} - cannot rebuild it."
-        exit 1
+    if [ -z "$php_sock" ]; then
+        if [ ! -S "$PHP_SOCK" ]; then
+            echo "No php-fpm socket found in the vhost or at ${PHP_SOCK} - cannot rebuild it."
+            exit 1
+        fi
+        php_sock="$PHP_SOCK"
     fi
 
     if [ ! -f "$TEMPLATE_FILE" ]; then
